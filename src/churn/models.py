@@ -15,7 +15,7 @@ from sklearn.model_selection import RandomizedSearchCV, StratifiedKFold, cross_v
 from sklearn.pipeline import Pipeline
 from xgboost import XGBClassifier
 
-from churn.config import CV_FOLDS, MODELS_DIR, N_ITER_SEARCH, RANDOM_SEED
+from churn.config import CV_FOLDS, MODELS_DIR, N_ITER_SEARCH, RANDOM_SEED, ROOT
 from churn.preprocessing import build_pipeline
 
 # ── Model Registry ────────────────────────────────────────────────────────────
@@ -298,7 +298,7 @@ def save_model(model, name: str) -> Path:
     path = MODELS_DIR / f"{name}.pkl"
     with open(path, "wb") as f:
         pickle.dump(model, f)
-    print(f"Saved: {path}")
+    print(f"Saved: {path.relative_to(ROOT)}")
     return path
 
 

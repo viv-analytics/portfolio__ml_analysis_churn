@@ -12,6 +12,7 @@ from churn.config import (
     CATEGORICAL_COLS,
     FIGURES_DIR,
     NUMERIC_COLS,
+    ROOT,
     TARGET,
 )
 
@@ -21,7 +22,7 @@ _PALETTE = {"0": "#4C9BE8", "1": "#E8694C"}
 def _save(fig: plt.Figure, name: str) -> None:
     path = FIGURES_DIR / f"{name}.png"
     fig.savefig(path, dpi=150, bbox_inches="tight")
-    print(f"Saved: {path}")
+    print(f"Saved: {path.relative_to(ROOT)}")
 
 
 def plot_class_balance(df: pd.DataFrame, save: bool = True) -> plt.Figure:

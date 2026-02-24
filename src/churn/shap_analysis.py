@@ -9,7 +9,7 @@ import pandas as pd
 import shap
 from sklearn.pipeline import Pipeline
 
-from churn.config import FIGURES_DIR
+from churn.config import FIGURES_DIR, ROOT
 from churn.models import CalibratedPipeline
 from churn.preprocessing import get_feature_names_out
 
@@ -17,7 +17,7 @@ from churn.preprocessing import get_feature_names_out
 def _save(fig: plt.Figure, name: str) -> None:
     path = FIGURES_DIR / f"{name}.png"
     fig.savefig(path, dpi=150, bbox_inches="tight")
-    print(f"Saved: {path}")
+    print(f"Saved: {path.relative_to(ROOT)}")
 
 
 def extract_classifier_and_data(

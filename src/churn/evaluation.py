@@ -18,13 +18,13 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
-from churn.config import FIGURES_DIR
+from churn.config import FIGURES_DIR, ROOT
 
 
 def _save(fig: plt.Figure, name: str) -> None:
     path = FIGURES_DIR / f"{name}.png"
     fig.savefig(path, dpi=150, bbox_inches="tight")
-    print(f"Saved: {path}")
+    print(f"Saved: {path.relative_to(ROOT)}")
 
 
 # ── Proper Scoring Rules ──────────────────────────────────────────────────────
