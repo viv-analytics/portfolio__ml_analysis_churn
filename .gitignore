@@ -1,0 +1,18 @@
+# Python
+*.pyc
+*.pyo
+__pycache__/
+*.egg-info/
+.venv/
+venv/
+
+# Jupyter
+.ipynb_checkpoints/
+README_files/
+
+# Data — download via kagglehub (see README)
+data/raw/
+data/processed/
+
+# Models — regenerate by running notebooks 01–03
+models/
