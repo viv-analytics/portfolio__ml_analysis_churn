@@ -321,3 +321,20 @@ All figures are saved automatically to `outputs/figures/`. Key outputs:
 ## References
 
 [1] Kull, M., Silva Filho, T. M., & Flach, P. (2017). Beta calibration: a well-founded and easily implemented improvement on logistic calibration for binary classifiers. *Proceedings of the 20th International Conference on Artificial Intelligence and Statistics (AISTATS)*, PMLR 54:1826–1835. Available at: http://proceedings.mlr.press/v54/kull17a.html
+
+---
+
+## License
+
+This project is licensed under a custom Personal Use License.
+
+**You are free to:**
+- Use the code for personal or educational purposes
+- Publish your own fork or modified version on GitHub with attribution
+
+**You are not allowed to:**
+- Use this code or its derivatives for commercial purposes
+- Resell or redistribute the code as your own product
+- Remove or change the license or attribution
+
+For any use beyond personal or educational purposes, please contact the author for written permission.
