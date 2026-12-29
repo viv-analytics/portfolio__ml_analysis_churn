@@ -100,6 +100,7 @@ ml_analysis_churn/
 │   ├── raw/ecommerce_churn.xlsx
 │   └── processed/                  # train/cal/test parquet
 ├── models/                         # 8 pickles: {model}.pkl + {model}_cal.pkl
+├── diagrams/                       # draw.io source and PNG
 ├── outputs/figures/                # All generated plots
 ├── src/churn/
 │   ├── config.py                   # Single source of truth: paths, constants, column lists
@@ -120,14 +121,9 @@ ml_analysis_churn/
 
 ## Pipeline
 
-```
-Raw XLSX  →  01_eda            Distribution audits, missing values, churn rate by feature
-          →  02_preprocessing  3-way stratified split; ColumnTransformer fit on train only
-          →  03_modeling        Baseline CV → RandomizedSearchCV (n_iter=50) → train on full
-                                train set → beta/sigmoid calibration on held-out cal set
-          →  04_evaluation      Proper scoring rules, ECE, reliability diagrams (pre/post),
-                                ROC/PR curves, threshold analysis, SHAP (global + local)
-```
+![Pipeline. Raw data goes through exploratory analysis and a stratified three-way split. Training data tunes and trains the models, calibration data calibrates them, and test data evaluates and explains them.](diagrams/churn-pipeline.png)
+
+Editable source: [`churn-pipeline.drawio`](diagrams/churn-pipeline.drawio)
 
 ---
 
