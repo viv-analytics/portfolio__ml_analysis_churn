@@ -23,6 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 tabpfn = ["tabpfn>=2.1"]
+app = ["streamlit>=1.40"]
 
 [dependency-groups]
 dev = ["ruff>=0.9", "pytest>=8.2"]

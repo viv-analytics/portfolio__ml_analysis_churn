@@ -138,3 +138,16 @@ def venn_abers(oof: pd.DataFrame) -> pd.DataFrame:
         out.loc[test, ["low", "high"]] = np.column_stack([low, high])
         out.loc[test, "calibrated"] = va.predict_proba(scores=scores)[:, 1]
     return out
+
+
+def contact_list(ranges: pd.DataFrame, value=CUSTOMER_VALUE, cost=OFFER_COST, success=SUCCESS_RATE) -> pd.DataFrame:
+    """Decision per customer, best expected gain first. `ranges` is the result of `venn_abers`.
+
+    A customer is open if the threshold lies inside the range, so that the data does not settle the decision.
+    """
+    threshold = profit_threshold(value, cost, success)
+    out = ranges[["row", "prob", "low", "high"]].copy()
+    out["gain"] = out["prob"] * success * value - cost
+    out["contact"] = out["prob"] >= threshold
+    out["open"] = (out["low"] < threshold) & (out["high"] >= threshold)
+    return out.sort_values("gain", ascending=False, ignore_index=True)
