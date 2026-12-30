@@ -117,16 +117,16 @@ A discrete-time hazard model predicts the time to the next order for 4'338 custo
 
 ## How to run
 
-Python 3.12 or newer and a Kaggle API token.
+Python 3.12 or newer, [uv](https://docs.astral.sh/uv/) and a Kaggle API token.
 
 ```bash
-pip install -e ".[dev]"
-pytest
-python -m churn.run_validation       # out-of-fold predictions, about 10 minutes
-jupyter lab                          # notebooks 01 to 06
+uv sync
+uv run pytest
+uv run python -m churn.run_validation   # out-of-fold predictions, about 10 minutes
+uv run jupyter lab                      # notebooks 01 to 06
 ```
 
-The out-of-fold predictions are part of the repository, so the notebooks also run without the validation step. TabPFN is optional: `pip install -e ".[tabpfn]"` and `python -m churn.run_validation "TabPFN v2"`.
+The out-of-fold predictions are part of the repository, so the notebooks also run without the validation step. TabPFN is optional: `uv sync --extra tabpfn` and `uv run python -m churn.run_validation "TabPFN v2"`.
 
 | Notebook | Content |
 |---|---|

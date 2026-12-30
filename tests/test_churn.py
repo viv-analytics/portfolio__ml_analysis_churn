@@ -4,7 +4,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from churn import data_loader as dl, evaluation as ev, survival as sv, uplift
+from churn import data_loader as dl
+from churn import evaluation as ev
+from churn import survival as sv
+from churn import uplift
 from churn.config import CATEGORICAL_COLS
 from churn.models import build_model, outer_splits
 

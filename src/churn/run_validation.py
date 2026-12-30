@@ -16,7 +16,6 @@ from churn.config import RESULTS_DIR
 from churn.data_loader import get_feature_target, load_raw, one_row_per_customer
 from churn.models import SEARCH_SPACE, nested_cv, outer_splits
 
-
 TABPFN_URL = "https://storage.googleapis.com/tabpfn-v2-model-files/05152025/tabpfn-v2-classifier.ckpt"
 TABPFN_FILE = Path(os.environ.get("TABPFN_V2_FILE", "~/.cache/tabpfn/tabpfn-v2-classifier.ckpt")).expanduser()
 

@@ -23,7 +23,9 @@ dependencies = [
 
 [project.optional-dependencies]
 tabpfn = ["tabpfn>=2.1"]
-dev = ["pytest>=8.2"]
+
+[dependency-groups]
+dev = ["ruff>=0.9", "pytest>=8.2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -35,3 +37,12 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/churn"]
+
+[tool.ruff]
+src = ["src"]
+target-version = "py312"
+line-length = 130
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+ignore = ["E501"]  # line length is left to the formatter
