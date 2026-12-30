@@ -1,315 +1,140 @@
-"""Model evaluation: proper scoring rules, calibration metrics, and plots."""
+"""Scores with uncertainty, calibration, and the value of a retention offer."""
 
-from pathlib import Path
-from typing import Any
-
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import seaborn as sns
-from sklearn.calibration import CalibrationDisplay, calibration_curve
-from sklearn.metrics import (
-    RocCurveDisplay,
-    PrecisionRecallDisplay,
-    average_precision_score,
-    brier_score_loss,
-    classification_report,
-    log_loss,
-    roc_auc_score,
-)
+from scipy import stats
+from scipy.optimize import minimize
+from sklearn.metrics import average_precision_score, brier_score_loss, log_loss, roc_auc_score
 
-from churn.config import FIGURES_DIR, ROOT
+from churn.config import CUSTOMER_VALUE, OFFER_COST, OUTER_FOLDS, SUCCESS_RATE
 
-
-def _save(fig: plt.Figure, name: str) -> None:
-    path = FIGURES_DIR / f"{name}.png"
-    fig.savefig(path, dpi=150, bbox_inches="tight")
-    print(f"Saved: {path.relative_to(ROOT)}")
+METRICS = {
+    "PR-AUC": average_precision_score,
+    "ROC-AUC": roc_auc_score,
+    "Brier": brier_score_loss,
+    "Log loss": log_loss,
+}
 
 
-# ── Proper Scoring Rules ──────────────────────────────────────────────────────
+def fold_scores(oof: pd.DataFrame) -> pd.DataFrame:
+    """One row per model and outer test fold."""
+    rows = [
+        {"model": model, "fold": fold, **{m: f(g["y"], g["prob"]) for m, f in METRICS.items()}}
+        for (model, fold), g in oof.groupby(["model", "fold"])
+    ]
+    return pd.DataFrame(rows)
 
-def brier_skill_score(y_true: np.ndarray, y_prob: np.ndarray) -> float:
-    """Brier Skill Score: normalizes Brier score against naive climatology.
 
-    BSS = 1 - (Brier_model / Brier_climatology)
-    Climatology: always predict the marginal class frequency.
-    BSS = 0 → model equals naive baseline
-    BSS = 1 → perfect model
-    BSS < 0 → worse than naive baseline
+def corrected_interval(values: np.ndarray, test_share: float = 1 / OUTER_FOLDS, level: float = 0.95):
+    """Mean and t-interval for repeated cross-validation (Nadeau and Bengio, 2003).
+
+    Training sets overlap between folds, so the folds are not independent and
+    the plain standard error is too small. The correction adds n_test / n_train.
     """
-    brier_model = brier_score_loss(y_true, y_prob)
-    # Climatology: predict base rate for all samples
-    base_rate = float(np.mean(y_true))
-    brier_clim = brier_score_loss(y_true, np.full_like(y_prob, base_rate))
-    return float(1.0 - brier_model / brier_clim)
+    values = np.asarray(values, float)
+    k = len(values)
+    se = np.sqrt((1 / k + test_share / (1 - test_share)) * values.var(ddof=1))
+    half = stats.t.ppf(0.5 + level / 2, k - 1) * se
+    return values.mean(), values.mean() - half, values.mean() + half
 
 
-def expected_calibration_error(
-    y_true: np.ndarray,
-    y_prob: np.ndarray,
-    n_bins: int = 10,
-) -> float:
-    """Expected Calibration Error (ECE).
+def summarise(scores: pd.DataFrame) -> pd.DataFrame:
+    """Mean with corrected 95% interval per model, best PR-AUC first."""
+    out = {}
+    for model, g in scores.groupby("model"):
+        row = {}
+        for metric in METRICS:
+            row[metric], row[f"{metric} low"], row[f"{metric} high"] = corrected_interval(g[metric])
+        out[model] = row
+    return pd.DataFrame(out).T.sort_values("PR-AUC", ascending=False)
 
-    Bins predicted probabilities, computes |mean_confidence - mean_accuracy|
-    per bin, weighted by bin sample count.
 
-    Lower ECE = better calibrated.
-    Perfect calibration = ECE of 0.
+def compare(scores: pd.DataFrame, reference: str, metric: str = "PR-AUC") -> pd.DataFrame:
+    """Paired difference to the reference model on the same test folds."""
+    wide = scores.pivot(index="fold", columns="model", values=metric)
+    rows = {m: corrected_interval(wide[m] - wide[reference]) for m in wide if m != reference}
+    return pd.DataFrame(rows, index=["difference", "low", "high"]).T.sort_values("difference")
+
+
+# ── Calibration ───────────────────────────────────────────────────────────────
+
+def calibration_line(y, prob) -> tuple[float, float]:
+    """Intercept and slope of a logistic regression of the outcome on the logit.
+
+    0 and 1 are ideal. A slope below 1 means that the probabilities are too extreme.
     """
-    bins = np.linspace(0.0, 1.0, n_bins + 1)
-    bin_indices = np.digitize(y_prob, bins[1:-1])  # bin each prediction
+    p = np.clip(np.asarray(prob, float), 1e-6, 1 - 1e-6)
+    z, y = np.log(p / (1 - p)), np.asarray(y, float)
 
-    ece = 0.0
-    n = len(y_true)
-    for b in range(n_bins):
-        mask = bin_indices == b
-        if mask.sum() == 0:
-            continue
-        bin_conf = float(np.mean(y_prob[mask]))
-        bin_acc = float(np.mean(y_true[mask]))
-        bin_weight = mask.sum() / n
-        ece += abs(bin_conf - bin_acc) * bin_weight
+    def loss(b):
+        eta = b[0] + b[1] * z
+        return np.mean(np.logaddexp(0, eta) - y * eta)
 
-    return float(ece)
+    return tuple(minimize(loss, [0.0, 1.0], method="BFGS").x)
 
 
-def find_optimal_threshold(y_true: np.ndarray, y_prob: np.ndarray) -> float:
-    """Find threshold maximizing F1 score."""
-    thresholds = np.linspace(0.01, 0.99, 200)
-    best_f1, best_t = 0.0, 0.5
-    for t in thresholds:
-        y_pred = (y_prob >= t).astype(int)
-        tp = int(((y_pred == 1) & (y_true == 1)).sum())
-        fp = int(((y_pred == 1) & (y_true == 0)).sum())
-        fn = int(((y_pred == 0) & (y_true == 1)).sum())
-        if tp + fp + fn == 0:
-            continue
-        precision = tp / (tp + fp) if (tp + fp) > 0 else 0
-        recall = tp / (tp + fn) if (tp + fn) > 0 else 0
-        f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0
-        if f1 > best_f1:
-            best_f1, best_t = f1, t
-    return best_t
+def reliability(y, prob, n_bins: int = 10) -> pd.DataFrame:
+    """Observed rate per equally filled bin, with a 95% Wilson interval."""
+    d = pd.DataFrame({"y": np.asarray(y), "prob": np.asarray(prob)})
+    d["bin"] = pd.qcut(d["prob"].rank(method="first"), n_bins, labels=False)
+    t = d.groupby("bin").agg(predicted=("prob", "mean"), observed=("y", "mean"), n=("y", "size"))
+    z = 1.96
+    centre = (t.observed + z**2 / (2 * t.n)) / (1 + z**2 / t.n)
+    half = z * np.sqrt(t.observed * (1 - t.observed) / t.n + z**2 / (4 * t.n**2)) / (1 + z**2 / t.n)
+    return t.assign(low=centre - half, high=centre + half)
 
 
-def full_eval_report(
-    model,
-    X_test: pd.DataFrame,
-    y_test: pd.Series,
-    model_name: str,
-) -> dict[str, Any]:
-    """Comprehensive evaluation of a fitted model on the test set.
+# ── Decision ──────────────────────────────────────────────────────────────────
 
-    Returns a dict with:
-      - brier_score, brier_skill_score, log_loss (proper scoring rules)
-      - roc_auc, pr_auc (ranking metrics)
-      - ece (calibration quality)
-      - classification_report at optimal F1 threshold
-      - optimal_threshold
+def profit_threshold(value=CUSTOMER_VALUE, cost=OFFER_COST, success=SUCCESS_RATE) -> float:
+    """Contact a customer if prob * success * value > cost.
+
+    The threshold follows from the assumptions alone. It needs no labels, so it
+    cannot be tuned on the test set, but it needs calibrated probabilities.
     """
-    y_true = np.array(y_test)
-    y_prob = model.predict_proba(X_test)[:, 1]
-
-    opt_threshold = find_optimal_threshold(y_true, y_prob)
-    y_pred_opt = (y_prob >= opt_threshold).astype(int)
-
-    results = {
-        "model_name": model_name,
-        "brier_score": float(brier_score_loss(y_true, y_prob)),
-        "brier_skill_score": brier_skill_score(y_true, y_prob),
-        "log_loss": float(log_loss(y_true, y_prob)),
-        "roc_auc": float(roc_auc_score(y_true, y_prob)),
-        "pr_auc": float(average_precision_score(y_true, y_prob)),
-        "ece": expected_calibration_error(y_true, y_prob),
-        "optimal_threshold": float(opt_threshold),
-        "classification_report": classification_report(y_true, y_pred_opt),
-    }
-
-    # Print summary
-    print(f"\n{'='*55}")
-    print(f"  {model_name.upper()} — Test Set Evaluation")
-    print(f"{'='*55}")
-    for key in ["brier_score", "brier_skill_score", "log_loss", "roc_auc", "pr_auc", "ece"]:
-        print(f"  {key:22s}: {results[key]:.4f}")
-    print(f"  {'optimal_threshold':22s}: {results['optimal_threshold']:.3f}")
-    print(f"\nClassification Report (threshold={results['optimal_threshold']:.3f}):")
-    print(results["classification_report"])
-
-    return results
+    return cost / (success * value)
 
 
-def compare_models(results_dict: dict[str, dict]) -> pd.DataFrame:
-    """Build a clean comparison DataFrame from full_eval_report outputs.
+def profit(y, prob, threshold, value=CUSTOMER_VALUE, cost=OFFER_COST, success=SUCCESS_RATE) -> float:
+    """Expected profit per 1'000 customers if everyone above the threshold is contacted."""
+    y, contact = np.asarray(y), np.asarray(prob) >= threshold
+    return 1000 * float(np.mean(contact * (y * success * value - cost)))
 
-    Parameters
-    ----------
-    results_dict : {model_name: eval_dict, ...}
 
-    Returns
-    -------
-    DataFrame sorted by PR-AUC descending.
-    """
+def decision_table(oof: pd.DataFrame, threshold: float, **economics) -> pd.DataFrame:
+    """Precision, recall and profit at one threshold, averaged over the test folds."""
     rows = []
-    for name, r in results_dict.items():
-        rows.append({
-            "Model": name,
-            "Brier Score ↓": round(r["brier_score"], 4),
-            "BSS ↑": round(r["brier_skill_score"], 4),
-            "Log Loss ↓": round(r["log_loss"], 4),
-            "PR-AUC ↑": round(r["pr_auc"], 4),
-            "ROC-AUC ↑": round(r["roc_auc"], 4),
-            "ECE ↓": round(r["ece"], 4),
-        })
-    df = pd.DataFrame(rows).sort_values("PR-AUC ↑", ascending=False).reset_index(drop=True)
-    return df
-
-
-# ── Calibration Plots ─────────────────────────────────────────────────────────
-
-def plot_reliability_diagram(
-    models_dict: dict[str, Any],
-    X_test: pd.DataFrame,
-    y_test: pd.Series,
-    save: bool = True,
-) -> plt.Figure:
-    """Reliability diagram for multiple models on the same axes.
-
-    A perfectly calibrated model lies on the diagonal.
-    Curves above diagonal → underconfident; below → overconfident.
-    """
-    fig, ax = plt.subplots(figsize=(8, 6))
-
-    colors = plt.cm.tab10(np.linspace(0, 1, len(models_dict)))
-    for (name, model), color in zip(models_dict.items(), colors):
-        y_prob = model.predict_proba(X_test)[:, 1]
-        CalibrationDisplay.from_predictions(
-            y_test,
-            y_prob,
-            n_bins=10,
-            strategy="quantile",
-            ref_line=False,   # we draw one shared diagonal below
-            ax=ax,
-            name=name,
-            color=color,
+    for (model, fold), g in oof.groupby(["model", "fold"]):
+        hit = g["prob"] >= threshold
+        rows.append(
+            {
+                "model": model,
+                "contacted": hit.mean(),
+                "precision": g.loc[hit, "y"].mean(),
+                "recall": g.loc[hit, "y"].sum() / g["y"].sum(),
+                "profit": profit(g["y"], g["prob"], threshold, **economics),
+            }
         )
-
-    ax.plot([0, 1], [0, 1], "k--", linewidth=1.5, label="Perfect calibration", zorder=0)
-    ax.set_title("Reliability Diagram (Calibration Curves)", fontsize=13, fontweight="bold")
-    ax.legend(fontsize=9, loc="upper left")
-    plt.tight_layout()
-    if save:
-        _save(fig, "reliability_diagram")
-    return fig
+    return pd.DataFrame(rows).groupby("model").mean().sort_values("profit", ascending=False)
 
 
-def plot_reliability_pre_post(
-    uncalibrated: Any,
-    calibrated: Any,
-    X_test: pd.DataFrame,
-    y_test: pd.Series,
-    model_name: str,
-    save: bool = True,
-) -> plt.Figure:
-    """Side-by-side reliability diagrams: pre- and post-calibration."""
-    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+# ── Uncertainty of a single probability ───────────────────────────────────────
 
-    for ax, model, title in zip(
-        axes,
-        [uncalibrated, calibrated],
-        [f"{model_name} (uncalibrated)", f"{model_name} (calibrated)"],
-    ):
-        y_prob = model.predict_proba(X_test)[:, 1]
-        CalibrationDisplay.from_predictions(
-            np.array(y_test), y_prob, n_bins=10, strategy="quantile",
-            ref_line=False, ax=ax, name=title,
-        )
-        ax.plot([0, 1], [0, 1], "k--", linewidth=1.5, label="Perfect calibration")
-        ax.set_title(title, fontsize=11, fontweight="bold")
-        ax.legend(fontsize=9)
+def venn_abers(oof: pd.DataFrame) -> pd.DataFrame:
+    """Range [p0, p1] around each probability, for one model and one repeat.
 
-    fig.suptitle("Calibration: Before vs After", fontsize=13, fontweight="bold")
-    plt.tight_layout()
-    if save:
-        _save(fig, f"calibration_pre_post_{model_name}")
-    return fig
-
-
-# ── ROC / PR Curves ───────────────────────────────────────────────────────────
-
-def plot_roc_pr_curves(
-    models_dict: dict[str, Any],
-    X_test: pd.DataFrame,
-    y_test: pd.Series,
-    save: bool = True,
-) -> plt.Figure:
-    """ROC and PR curves for all models on a 1×2 subplot."""
-    fig, (ax_roc, ax_pr) = plt.subplots(1, 2, figsize=(14, 5))
-
-    colors = plt.cm.tab10(np.linspace(0, 1, len(models_dict)))
-
-    for (name, model), color in zip(models_dict.items(), colors):
-        y_prob = model.predict_proba(X_test)[:, 1]
-        RocCurveDisplay.from_predictions(np.array(y_test), y_prob, ax=ax_roc, name=name, color=color)
-        PrecisionRecallDisplay.from_predictions(np.array(y_test), y_prob, ax=ax_pr, name=name, color=color)
-
-    ax_roc.plot([0, 1], [0, 1], "k--", linewidth=1, label="Random")
-    ax_roc.set_title("ROC Curves", fontsize=12, fontweight="bold")
-    ax_roc.legend(fontsize=9)
-
-    ax_pr.axhline(y=float(np.mean(y_test)), color="k", linestyle="--", linewidth=1, label="Baseline")
-    ax_pr.set_title("Precision-Recall Curves", fontsize=12, fontweight="bold")
-    ax_pr.legend(fontsize=9)
-
-    plt.tight_layout()
-    if save:
-        _save(fig, "roc_pr_curves")
-    return fig
-
-
-def plot_threshold_curve(
-    model,
-    X_test: pd.DataFrame,
-    y_test: pd.Series,
-    model_name: str = "model",
-    save: bool = True,
-) -> plt.Figure:
-    """Plot Precision, Recall, and F1 vs classification threshold.
-
-    Helps identify the optimal operating point for the business use case.
+    Each test fold is calibrated on the out-of-fold predictions of the other
+    folds. The fold models differ slightly, so the exact finite-sample guarantee
+    of one split does not carry over. The calibration is checked instead.
     """
-    y_prob = model.predict_proba(X_test)[:, 1]
-    thresholds = np.linspace(0.01, 0.99, 200)
+    from pyconformal import VennAbers
 
-    precisions, recalls, f1s = [], [], []
-    for t in thresholds:
-        y_pred = (y_prob >= t).astype(int)
-        tp = int(((y_pred == 1) & (y_test == 1)).sum())
-        fp = int(((y_pred == 1) & (y_test == 0)).sum())
-        fn = int(((y_pred == 0) & (y_test == 1)).sum())
-        prec = tp / (tp + fp) if (tp + fp) > 0 else 0
-        rec = tp / (tp + fn) if (tp + fn) > 0 else 0
-        f1 = 2 * prec * rec / (prec + rec) if (prec + rec) > 0 else 0
-        precisions.append(prec)
-        recalls.append(rec)
-        f1s.append(f1)
-
-    opt_t = thresholds[int(np.argmax(f1s))]
-
-    fig, ax = plt.subplots(figsize=(8, 5))
-    ax.plot(thresholds, precisions, label="Precision", color="#4C9BE8")
-    ax.plot(thresholds, recalls, label="Recall", color="#E8694C")
-    ax.plot(thresholds, f1s, label="F1", color="#2CA02C", linewidth=2)
-    ax.axvline(opt_t, color="gray", linestyle="--", linewidth=1.5, label=f"Optimal t={opt_t:.2f}")
-    ax.set_xlabel("Classification Threshold")
-    ax.set_ylabel("Score")
-    ax.set_title(f"Threshold Analysis — {model_name}", fontsize=12, fontweight="bold")
-    ax.legend()
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    sns.despine(ax=ax)
-    plt.tight_layout()
-    if save:
-        _save(fig, f"threshold_curve_{model_name}")
-    return fig
+    out = oof.copy()
+    for fold in oof["fold"].unique():
+        test = oof["fold"] == fold
+        va = VennAbers().calibrate(scores=oof.loc[~test, "prob"].to_numpy(), y=oof.loc[~test, "y"].to_numpy())
+        scores = oof.loc[test, "prob"].to_numpy()
+        low, high = np.asarray(va.predict_p0_p1(scores=scores)).T
+        out.loc[test, ["low", "high"]] = np.column_stack([low, high])
+        out.loc[test, "calibrated"] = va.predict_proba(scores=scores)[:, 1]
+    return out

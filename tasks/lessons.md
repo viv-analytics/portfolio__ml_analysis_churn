@@ -1,53 +1,19 @@
-# Lessons Learned
+# Lessons learned
 
-## sklearn Version Compatibility (Critical)
+## Data
+- Look for near copies and not only for exact ones. Here row *i* and row *i* + 2'815 are the same customer one month later, and `drop_duplicates` does not find them.
+- A score that is much better than the cross-validation score of comparable data is a reason to search for a leak.
+- 'CC' and 'Credit Card', 'COD' and 'Cash on Delivery' are the same payment modes.
 
-### sklearn 1.6+: CalibratedClassifierCV(cv='prefit') removed
-- `CalibratedClassifierCV(cv='prefit')` was removed in sklearn 1.6
-- Solution: implement `CalibratedPipeline(BaseEstimator, ClassifierMixin)` manually
-- Must inherit from both `BaseEstimator` AND `ClassifierMixin` (in that order for sklearn 1.8 MRO)
-- Fitted attributes must use trailing underscore: `calibrator_` not `_calibrator`
-- Must set `self.classes_ = np.array([0, 1])` in `fit()`
+## Validation
+- Keep all rows of one customer on one side of every split.
+- Tune inside each training part. A single test split of about 500 customers is too small to compare four good models.
+- The folds of a repeated cross-validation overlap, so a naive standard error is too small.
 
-### sklearn 1.8: __sklearn_tags__ requirement
-- Custom classifiers must inherit from both `BaseEstimator` and `ClassifierMixin`
-- The `__init__` params must match exactly: `self.pipeline = pipeline` not `self._pipeline`
-- sklearn serializes `__init__` param names for `get_params()` — trailing underscore in `__init__` breaks it
+## Probabilities
+- Class weights and `scale_pos_weight` distort the probabilities. Leave them out and choose the threshold from costs.
+- Compare calibrated and uncalibrated models with a proper score. A small calibration error alone proves nothing, because a constant prediction reaches it too.
 
-### CalibrationDisplay.from_estimator vs from_predictions
-- `from_estimator` calls `is_classifier()` which fails on custom wrapper classes
-- Always use `from_predictions(y_true, y_prob, ...)` to bypass sklearn's classifier validation
-- Add `strategy="quantile"` for equal-sample bins (more stable with imbalanced data)
-- Add `ref_line=False` to suppress the auto "Perfectly calibrated" legend entry
-
-## ML Pipeline Patterns
-- Always use 3-way splits (train/cal/test) when calibrating models — prevents leakage into evaluation
-- For imbalanced data: prefer class_weight/scale_pos_weight + threshold tuning over SMOTE
-- Proper scoring rules (Brier, LogLoss) are superior to accuracy for probabilistic classifiers
-- scale_pos_weight for XGBoost must be computed from y_train, not hardcoded
-
-## Beta Calibration (Kull et al. 2017)
-- Better than isotonic for tree models: allows asymmetric correction of both ends of probability range
-- Fits logistic regression on [log(p), log(1-p)] — two independent parameters vs Platt's one
-- Use high C (1e6) to minimize regularization — calibration sets are small, we want expressiveness
-- Platt scaling (sigmoid) is still fine for LogReg since it's already roughly calibrated
-
-## CatBoost + Sklearn Pipeline
-- CatBoost has native categorical handling, but wrapping in ColumnTransformer maintains uniform API
-- Always set verbose=0 for CatBoost in pipelines to suppress iteration logging
-
-## SHAP Compatibility
-- TreeExplainer needs raw classifier, not a Pipeline — must unwrap via pipeline.named_steps['classifier']
-- For CalibratedPipeline: unwrap via `calibrated.pipeline.named_steps['classifier']`
-- LinearExplainer is appropriate for LogisticRegression (much faster than KernelExplainer)
-- `shap.plots.beeswarm()` does NOT support `ax=` parameter — let SHAP own the figure, use `plt.gcf()`
-- Same issue with `shap.plots.waterfall()` and `shap.plots.scatter()` — always use `plt.gcf()`
-
-## Data Quality
-- Always inspect categorical cardinality: 'CC' and 'Cash on Delivery' were duplicate labels in PaymentMode
-- CityTier (1=metro, 2=mid, 3=small) is ordinal — treat as numeric not categorical OHE
-
-## Scoring
-- PR-AUC (average_precision) is better than ROC-AUC for imbalanced classification (rare positive class)
-- Brier Skill Score normalizes against naive climatology baseline — more interpretable than raw Brier score
-- ECE measures calibration quality: lower is better, near-diagonal reliability curve is ideal
+## Tools
+- Give LightGBM and CatBoost a fixed number of threads when folds run in parallel. Otherwise they slow each other down.
+- `shap` is not needed for CatBoost: `get_feature_importance(type="ShapValues")` returns the same values.

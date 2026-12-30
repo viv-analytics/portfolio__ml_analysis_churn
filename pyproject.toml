@@ -1,6 +1,6 @@
 [project]
 name = "ml_analysis_churn"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">= 3.12"
 dependencies = [
     "kagglehub>=0.3",
@@ -11,12 +11,23 @@ dependencies = [
     "scikit-learn>=1.5",
     "xgboost>=2.1",
     "catboost>=1.2",
-    "shap>=0.46",
+    "lightgbm>=4.5",
+    "pyconformal>=0.2,<0.3",
+    "scipy>=1.13",
+    "joblib>=1.4",
     "matplotlib>=3.9",
     "seaborn>=0.13",
     "jupyter>=1.1",
     "ipykernel>=6.29",
 ]
+
+[project.optional-dependencies]
+tabpfn = ["tabpfn>=2.1"]
+dev = ["pytest>=8.2"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
 
 [build-system]
 requires = ["hatchling"]
