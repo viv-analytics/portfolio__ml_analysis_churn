@@ -4,8 +4,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from churn import data_loader as dl, evaluation as ev, survival as sv, uplift
-from churn.config import CATEGORICAL_COLS
+from churn import data_loader as dl
+from churn import evaluation as ev
+from churn import survival as sv
+from churn import uplift
+from churn.config import CATEGORICAL_COLS, RESULTS_DIR, ROOT
 from churn.models import build_model, outer_splits
 
 
@@ -128,3 +131,26 @@ def test_venn_abers_range_contains_the_calibrated_probability():
     va = ev.venn_abers(oof)
     assert (va.low <= va.calibrated + 1e-9).all() and (va.calibrated <= va.high + 1e-9).all()
     assert abs(va.calibrated.mean() - oof.y.mean()) < 0.01 < abs(oof.prob.mean() - oof.y.mean())
+
+
+def test_contact_list_follows_the_threshold():
+    ranges = pd.DataFrame({"row": [0, 1, 2], "prob": [0.1, 0.9, 0.26], "low": [0.05, 0.8, 0.2], "high": [0.15, 0.95, 0.3]})
+    t = ev.contact_list(ranges, value=100, cost=5, success=0.2)  # threshold 0.25
+    assert t["row"].tolist() == [1, 2, 0]
+    assert t["contact"].tolist() == [True, True, False]
+    assert t["open"].tolist() == [False, True, False]
+    assert np.allclose(t["gain"], [13, 0.2, -3])
+    assert not ev.contact_list(ranges, value=100, cost=5, success=0.04)["contact"].any()
+
+
+def test_demo_reproduces_the_published_decision():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    app = testing.AppTest.from_file(str(ROOT / "streamlit_app.py"), default_timeout=120).run()
+    assert not app.exception
+    published = pd.read_csv(RESULTS_DIR / "decision.csv", index_col=0).loc["CatBoost"]
+    shown = {m.label: m.value for m in app.metric}
+    assert shown["Customers to contact"] == f"{published['contacted']:.0%}"
+    assert shown["Profit per 1'000 customers"] == f"{published['profit']:,.0f}".replace(",", "'")
+    app.slider(key="success").set_value(4).run()  # 4% of 100 is less than the cost of 5
+    assert not app.exception and app.metric[0].value == "0%"
+    assert "no contact" in app.warning[0].value.lower()

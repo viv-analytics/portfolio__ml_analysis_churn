@@ -74,6 +74,10 @@ The first four do not differ clearly in PR-AUC. The probabilities of the random 
 - The Venn-Abers range includes the threshold for 29 of 2'536 customers (1.1%). For all others, the whole range lies on one side. The range covers the calibration only, not the choice of the model.
 - **The success rate matters more than the model.** At 10% success, the profit falls from 1'983 to 582. At 5%, no contact is worth its cost. This number must come from an experiment.
 
+![Demo. Sliders for customer value, contact cost and success rate on the left, contacted customers, leavers reached and profit on the right, and the contact list below.](outputs/figures/demo.png)
+
+The demo recalculates the decision for other values, costs and success rates. It uses the stored predictions, so it needs no Kaggle token.
+
 ![Profit by threshold, flat between 0.1 and 0.5 for CatBoost.](outputs/figures/profit_curve.png)
 
 ### What drives the prediction
@@ -117,16 +121,17 @@ A discrete-time hazard model predicts the time to the next order for 4'338 custo
 
 ## How to run
 
-Python 3.12 or newer and a Kaggle API token.
+Python 3.12 or newer, [uv](https://docs.astral.sh/uv/) and a Kaggle API token.
 
 ```bash
-pip install -e ".[dev]"
-pytest
-python -m churn.run_validation       # out-of-fold predictions, about 10 minutes
-jupyter lab                          # notebooks 01 to 06
+uv sync
+uv run pytest
+uv run python -m churn.run_validation   # out-of-fold predictions, about 10 minutes
+uv run jupyter lab                      # notebooks 01 to 06
+uv run --extra app streamlit run streamlit_app.py   # demo: whom to contact
 ```
 
-The out-of-fold predictions are part of the repository, so the notebooks also run without the validation step. TabPFN is optional: `pip install -e ".[tabpfn]"` and `python -m churn.run_validation "TabPFN v2"`.
+The out-of-fold predictions are part of the repository, so the notebooks also run without the validation step. TabPFN is optional: `uv sync --extra tabpfn` and `uv run python -m churn.run_validation "TabPFN v2"`.
 
 | Notebook | Content |
 |---|---|

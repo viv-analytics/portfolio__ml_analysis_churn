@@ -10,12 +10,12 @@ from catboost import CatBoostClassifier
 from joblib import Parallel, delayed
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import log_loss
 from sklearn.model_selection import (
     ParameterSampler,
     RepeatedStratifiedKFold,
     StratifiedKFold,
 )
-from sklearn.metrics import log_loss
 from sklearn.pipeline import Pipeline
 from xgboost import XGBClassifier
 

@@ -1,7 +1,5 @@
 """EDA plot helpers: distributions, feature vs target, missing, correlation."""
 
-from pathlib import Path
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -195,7 +193,7 @@ def plot_churn_rate_by_feature(
     rates.columns = ["bin", "churn_rate", "count"]
     rates = rates.dropna(subset=["bin"])
 
-    bars = ax.bar(
+    ax.bar(
         range(len(rates)),
         rates["churn_rate"],
         color="#D96C2C",
