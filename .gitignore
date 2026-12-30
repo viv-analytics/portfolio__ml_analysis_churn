@@ -14,5 +14,3 @@ README_files/
 data/raw/
 data/processed/
 
-# Models — regenerate by running notebooks 01–03
-models/

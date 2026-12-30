@@ -16,7 +16,7 @@ from churn.config import (
     TARGET,
 )
 
-_PALETTE = {"0": "#4C9BE8", "1": "#E8694C"}
+_PALETTE = {"0": "#4C5FD5", "1": "#D96C2C"}
 
 
 def _save(fig: plt.Figure, name: str) -> None:
@@ -29,7 +29,7 @@ def plot_class_balance(df: pd.DataFrame, save: bool = True) -> plt.Figure:
     """Bar chart of churn vs non-churn counts with percentage labels."""
     counts = df[TARGET].value_counts().sort_index()
     labels = ["No Churn (0)", "Churn (1)"]
-    colors = ["#4C9BE8", "#E8694C"]
+    colors = ["#4C5FD5", "#D96C2C"]
 
     fig, ax = plt.subplots(figsize=(5, 4))
     bars = ax.bar(labels, counts.values, color=colors, edgecolor="white", linewidth=1.5)
@@ -92,7 +92,7 @@ def plot_numeric_distributions(df: pd.DataFrame, save: bool = True) -> plt.Figur
 
     for i, col in enumerate(NUMERIC_COLS):
         ax = axes[i]
-        for churn_val, color in [(0, "#4C9BE8"), (1, "#E8694C")]:
+        for churn_val, color in [(0, "#4C5FD5"), (1, "#D96C2C")]:
             subset = df[df[TARGET] == churn_val][col].dropna()
             ax.hist(subset, bins=30, alpha=0.5, color=color, density=True,
                     label=f"Churn={churn_val}")
@@ -128,7 +128,7 @@ def plot_categorical_distributions(df: pd.DataFrame, save: bool = True) -> plt.F
             kind="bar",
             stacked=True,
             ax=ax,
-            color=["#4C9BE8", "#E8694C"],
+            color=["#4C5FD5", "#D96C2C"],
             edgecolor="white",
             linewidth=0.5,
         )
@@ -198,7 +198,7 @@ def plot_churn_rate_by_feature(
     bars = ax.bar(
         range(len(rates)),
         rates["churn_rate"],
-        color="#E8694C",
+        color="#D96C2C",
         alpha=0.8,
         edgecolor="white",
     )

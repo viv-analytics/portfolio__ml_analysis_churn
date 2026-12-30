@@ -1,324 +1,150 @@
-# E-commerce Customer Churn Classification
+# E-commerce Customer Churn
 
-End-to-end churn classification pipeline demonstrating: rigorous 3-way data splits, probabilistic evaluation with proper scoring rules, post-hoc beta calibration, and SHAP-based model interpretability. Four models trained and compared; CatBoost achieves **PR-AUC 0.983 and BSS 0.905** on the held-out test set.
+Which customers are likely to leave, whom is it worth contacting, and what does a contact change?
 
----
+**The short version**
 
-## Key Results
+- Half of the well-known Kaggle table is a shifted copy of the other half. A random split therefore tests a model on customers that it has already seen, and PR-AUC rises from **0.92 to 0.97** without any better model.
+- With one row per customer, tree models and TabPFN reach a PR-AUC of **0.89 to 0.91**. The data cannot tell them apart. A plain logistic regression reaches 0.69.
+- The threshold for a contact follows from costs and not from an F1 score. With the assumed costs, XGBoost and CatBoost contact 17% to 18% of the customers and catch 85% to 88% of the leavers.
+- A good churn score is **not** a good contact list. In a randomised e-mail test, ranking by uplift finds the customers who react, and ranking by risk does not.
 
-| Model | PR-AUC ↑ | ROC-AUC ↑ | Brier Skill Score ↑ | Brier Score ↓ | ECE ↓ |
-|---|---|---|---|---|---|
-| **CatBoost** | **0.983** | **0.994** | **0.905** | **0.013** | 0.017 |
-| XGBoost | 0.982 | 0.992 | 0.886 | 0.016 | 0.019 |
-| RandomForest | 0.973 | 0.992 | 0.853 | 0.021 | 0.013 |
-| LogisticRegression | 0.679 | 0.882 | 0.363 | 0.089 | 0.048 |
-
-*All metrics on the held-out test set. Models never saw this data during training, hyperparameter search, or calibration.*
-
-**CatBoost at optimal threshold (0.374):** precision 0.97, recall 0.96, F1 0.96 on the churn class.
-
-![ROC and Precision-Recall Curves](outputs/figures/roc_pr_curves.png)
-
----
-
-## Table of Contents
-
-1. [Dataset](#dataset)
-2. [Project Structure](#project-structure)
-3. [Pipeline](#pipeline)
-4. [EDA Findings](#eda-findings)
-5. [Modelling](#modelling)
-6. [SHAP Interpretability](#shap-interpretability)
-7. [Business Recommendations](#business-recommendations)
-8. [Design Decisions](#design-decisions)
-9. [How to Run](#how-to-run)
-10. [References](#references)
-
----
-
-## Dataset
-
-**Source:** [E-Commerce Customer Churn Analysis and Prediction](https://www.kaggle.com/datasets/ankitverma2010/ecommerce-customer-churn-analysis-and-prediction) (Kaggle)
-
-| Property | Value |
-|---|---|
-| Rows | 5,630 customers |
-| Features | 18 raw (27 post-transform) |
-| Target | `Churn` (binary: 1 = churned) |
-| Class balance | 16.8% churn — ~5:1 imbalance |
-| Split | 70% train / 10% calibration / 20% test |
-
-### Features
-
-**Numeric (12, including CityTier as ordinal)**
-
-| Feature | Description |
-|---|---|
-| `Tenure` | Months as a customer |
-| `WarehouseToHome` | Distance (km) from warehouse |
-| `HourSpendOnApp` | Monthly app usage (hours) |
-| `NumberOfDeviceRegistered` | Linked devices |
-| `SatisfactionScore` | Satisfaction rating (1–5) |
-| `NumberOfAddress` | Saved delivery addresses |
-| `OrderAmountHikeFromlastYear` | % order value increase vs last year |
-| `CouponUsed` | Coupons used last month |
-| `OrderCount` | Orders placed last month |
-| `DaySinceLastOrder` | Days since most recent order |
-| `CashbackAmount` | Average cashback received |
-| `CityTier` | City tier 1–3 (ordinal: metro → smaller city) |
-
-**Categorical (5) — one-hot encoded**
-
-`PreferredLoginDevice`, `PreferredPaymentMode`, `Gender`, `PreferedOrderCat`, `MaritalStatus`
-
-**Binary (1) — passed through**
-
-`Complain` — customer raised a complaint in the last month
-
-### Missing Values
-
-Seven numeric features have 4.5–5.5% missing values, all handled by median imputation fitted on the training set only.
-
-| Feature | Missing % |
-|---|---|
-| DaySinceLastOrder | 5.5% |
-| OrderAmountHikeFromlastYear | 4.7% |
-| Tenure | 4.7% |
-| OrderCount | 4.6% |
-| CouponUsed | 4.5% |
-| HourSpendOnApp | 4.5% |
-| WarehouseToHome | 4.5% |
-
----
-
-## Project Structure
-
-```
-ml_analysis_churn/
-├── pyproject.toml
-├── data/
-│   ├── raw/ecommerce_churn.xlsx
-│   └── processed/                  # train/cal/test parquet
-├── models/                         # 8 pickles: {model}.pkl + {model}_cal.pkl
-├── diagrams/                       # draw.io source and PNG
-├── outputs/figures/                # All generated plots
-├── src/churn/
-│   ├── config.py                   # Single source of truth: paths, constants, column lists
-│   ├── data_loader.py              # Download (kagglehub), load, normalise, 3-way split
-│   ├── eda.py                      # Plot helpers
-│   ├── preprocessing.py            # ColumnTransformer pipeline
-│   ├── models.py                   # MODEL_REGISTRY, tuning, CalibratedPipeline, I/O
-│   ├── evaluation.py               # Proper scoring rules, ECE, calibration + threshold plots
-│   └── shap_analysis.py            # TreeExplainer/LinearExplainer, beeswarm/bar/dependence/waterfall
-└── notebooks/
-    ├── 01_eda.ipynb
-    ├── 02_preprocessing.ipynb
-    ├── 03_modeling.ipynb
-    └── 04_evaluation_shap.ipynb
-```
-
----
-
-## Pipeline
-
-![Pipeline. Raw data goes through exploratory analysis and a stratified three-way split. Training data tunes and trains the models, calibration data calibrates them, and test data evaluates and explains them.](diagrams/churn-pipeline.png)
+![Pipeline. A customer table with hidden copies is reduced to one row per customer. Then follow validation, contact decision and explanation. Two more questions, uplift and time to the next order, use other open data.](diagrams/churn-pipeline.png)
 
 Editable source: [`churn-pipeline.drawio`](diagrams/churn-pipeline.drawio)
 
 ---
 
-## EDA Findings
+## Question
 
-### Tenure: Non-linear Churn Threshold
+An online shop wants to keep customers who are about to leave. That is really three questions:
 
-| Tenure band | Churn rate |
-|---|---|
-| 0–6 months | **~33%** |
-| 6–12 months | ~6% |
-| 12–24 months | ~6% |
-| 24+ months | ~0% |
+1. **Who** is likely to leave? A prediction, with the [Kaggle churn data](https://www.kaggle.com/datasets/ankitverma2010/ecommerce-customer-churn-analysis-and-prediction).
+2. **Whom does a contact change?** A causal question. The Kaggle data has no offers, so it cannot answer it. The [Hillstrom e-mail test](https://blog.minethatdata.com/2008/03/minethatdata-e-mail-analytics-and-data.html) can, because the e-mails were randomised.
+3. **When** will a customer leave? The Kaggle data has no dates. [Online Retail II](https://archive.ics.uci.edu/dataset/502/online+retail+ii) has the order history.
 
-New customers churn at six times the average rate. The drop near the 6-month mark is a sharp step, not a gradual curve — this is why linear models fail to capture it (LogReg PR-AUC 0.679 vs CatBoost 0.983). The SHAP dependence plot confirms this threshold effect.
+## Approach
 
-![Churn rate by tenure band](outputs/figures/churn_rate_tenure.png)
+### The hidden copy
 
-### Complain: Strongest Discrete Signal
+Row *i* and row *i* + 2'815 describe the same customer: the tenure is one month higher, the cashback 25 higher, everything else including the label is equal. Removing exact repeats does not help, because the copies are not exact.
 
-Customers who raised a complaint in the past month churn at dramatically higher rates. This binary flag is among the top-3 SHAP features for all tree models and functions as a near-deterministic churn indicator in the short term.
+![PR-AUC of the same model under four validation schemes. 0.971 with all rows and a random split, 0.956 without exact repeats, 0.921 split by customer, 0.918 with one row per customer.](outputs/figures/leakage.png)
 
-### CashbackAmount: Non-linear Effect
+The project keeps the first row of each pair and drops the remaining repeats. 2'536 of 5'630 rows are left.
 
-Both very low and very high cashback correlate with elevated churn. Moderate cashback recipients are the most retained — suggesting the current cashback policy may be either underpowered or attracting price-sensitive discount seekers with low loyalty.
+### Validation
 
-### Key Correlations
+- Six models, 5 × 5 folds, hyperparameters tuned **inside** each training part.
+- Intervals with the correction of Nadeau and Bengio, because repeated folds share training data. Models are compared with paired differences on the same folds.
+- No class weights and no resampling. Both distort probabilities, and the decision needs probabilities.
+- CatBoost handles categories and missing values natively. TabPFN v2 is a pre-trained transformer for small tables that needs no tuning.
 
-- `Tenure` ↔ `Churn`: −0.35 (strongest linear relationship)
-- `OrderCount` ↔ `CouponUsed`: 0.75 (high collinearity — handled by regularisation and tree splits)
-- `CashbackAmount` ↔ `DaySinceLastOrder`: 0.50
+### Decision
 
----
+A contact pays off if `probability × success rate × customer value > cost`. With an assumed value of 100, a cost of 5 and a success rate of 20%, the threshold is 0.25. Venn-Abers calibration ([`pyconformal`](https://github.com/valeman/pyconformal)) gives every customer a range instead of a single probability. It shows for whom the decision is not settled.
 
-## Modelling
+## Results
 
-### Four Models, One Pipeline Interface
+### Prediction
 
-All models share the same `sklearn Pipeline(preprocessor → classifier)`. CatBoost's native categorical handling is intentionally bypassed in favour of OHE for a uniform API across all models.
+| Model | PR-AUC | 95% interval | Brier score | Log loss |
+|---|---|---|---|---|
+| Random forest | 0.912 | 0.886 to 0.938 | 0.045 | 0.173 |
+| XGBoost | 0.900 | 0.870 to 0.931 | **0.040** | **0.151** |
+| CatBoost | 0.899 | 0.857 to 0.940 | **0.040** | 0.155 |
+| TabPFN v2 | 0.892 | 0.862 to 0.921 | 0.046 | 0.165 |
+| Spline logistic | 0.752 | 0.714 to 0.791 | 0.075 | 0.260 |
+| Logistic regression | 0.691 | 0.655 to 0.727 | 0.085 | 0.291 |
 
-| Model | Imbalance handling |
-|---|---|
-| LogisticRegression | `class_weight='balanced'` |
-| RandomForestClassifier | `class_weight='balanced'` |
-| XGBClassifier | `scale_pos_weight` computed from y_train (~4.95) |
-| CatBoostClassifier | `auto_class_weights='Balanced'` |
+The first four do not differ clearly in PR-AUC. The probabilities of the random forest are too cautious (calibration slope 1.8), and its log loss is worse than that of XGBoost. For a decision based on costs, boosting is the better choice.
 
-### Three-Way Split
+![Reliability of CatBoost, TabPFN and the spline model. All lie close to the diagonal, with too low predictions in the middle for the first two.](outputs/figures/reliability.png)
 
-The dataset is split once at the start into three non-overlapping sets. No data crosses boundaries:
+### Contact decision
 
-- **Train (70%)** — hyperparameter search with 5-fold `StratifiedKFold`
-- **Calibration (10%)** — fits the calibration layer only; never seen during training
-- **Test (20%)** — final evaluation; never touched until notebooks/04
+| Model | Contacted | Precision | Recall | Profit per 1'000 customers |
+|---|---|---|---|---|
+| XGBoost | 17.8% | 82% | 88% | 2'023 |
+| CatBoost | 16.8% | 84% | 85% | 1'983 |
+| Logistic regression | 23.0% | 53% | 74% | 1'296 |
+| Contact everyone | 100% | 17% | 100% | −1'680 |
 
-### Hyperparameter Tuning
+- The profit curve is flat around the threshold, so its exact position matters little.
+- The Venn-Abers range includes the threshold for 29 of 2'536 customers (1.1%). For all others, the whole range lies on one side. The range covers the calibration only, not the choice of the model.
+- **The success rate matters more than the model.** At 10% success, the profit falls from 1'983 to 582. At 5%, no contact is worth its cost. This number must come from an experiment.
 
-`RandomizedSearchCV` with `n_iter=50`, `scoring='average_precision'` (PR-AUC). PR-AUC is chosen over ROC-AUC because it focuses on the minority class — ROC-AUC is misleadingly inflated under class imbalance.
+![Profit by threshold, flat between 0.1 and 0.5 for CatBoost.](outputs/figures/profit_curve.png)
 
-Best cross-validation PR-AUC by model:
+### What drives the prediction
 
-| Model | Baseline CV | Tuned CV | Δ |
-|---|---|---|---|
-| CatBoost | 0.893 | 0.928 | +0.035 |
-| XGBoost | 0.902 | 0.910 | +0.008 |
-| RandomForest | 0.901 | 0.909 | +0.008 |
-| LogReg | 0.703 | 0.706 | +0.003 |
+Tenure dominates. In the first month or before it, 49% of the customers leave, later about 7%. A complaint raises the share from 11% to 31%, so most customers who complain stay. SHAP values explain the model and not the cause of churn.
 
-### Post-Hoc Probability Calibration
+![SHAP importance, led by tenure and complaints, and the SHAP value of tenure, which falls steeply in the first two months.](outputs/figures/shap.png)
 
-After tuning, a calibration layer is fitted on the held-out calibration set using a custom `CalibratedPipeline` class (scikit-learn 1.6 removed `CalibratedClassifierCV(cv='prefit')`):
+### Whom does a contact change?
 
-- **Beta calibration** [[1]](#references) for tree models — logistic regression on `[log(p), log(1−p)]`, allowing independent correction of both ends of the probability range. Unlike Platt scaling, which forces symmetric correction, beta calibration handles asymmetric miscalibration (the typical pattern for overconfident tree ensembles).
-- **Platt scaling** (sigmoid) for LogisticRegression — already approximately calibrated; a single logistic layer is sufficient.
+In the Hillstrom test (42'693 customers, women's e-mail against no e-mail), the e-mail brings 4.5 more visits per 100 customers (95% interval 3.9 to 5.2).
 
-Calibration quality is validated via reliability diagrams (quantile binning) and Expected Calibration Error. All four calibrated models lie close to the diagonal; the tree models show meaningful improvement over their uncalibrated counterparts.
+- Ranked by **predicted uplift**, the first three fifths gain 5.7 to 7.6 points, the last two only 1.0 and 1.8.
+- Ranked by **risk** of not visiting, all fifths gain about the same.
+- The difference in AUTOC is 2.3 points (95% interval 1.2 to 3.2).
 
-![Reliability diagram — all calibrated models](outputs/figures/reliability_diagram.png)
+![Extra visits by fifth of customers. The uplift ranking separates strong from weak reactions, the risk ranking does not.](outputs/figures/uplift.png)
 
-### Evaluation Metrics
+### When does a customer leave?
 
-**Proper scoring rules** (both calibration and sharpness matter):
+A discrete-time hazard model predicts the time to the next order for 4'338 customers on 1 June 2011. Customers without a new order count as unfinished observations and not as lost.
 
-| Metric | Description |
-|---|---|
-| Brier Score | MSE of predicted probabilities |
-| Brier Skill Score | Normalised Brier vs naive baseline (predict the base rate for every sample) |
-| Log Loss | Cross-entropy; heavily penalises confident wrong predictions |
+| No order within 90 days | ROC-AUC | 95% interval |
+|---|---|---|
+| Spline hazard model | 0.799 | 0.784 to 0.815 |
+| Boosted hazard model | 0.800 | 0.785 to 0.815 |
+| Days since the last order | 0.747 | 0.731 to 0.760 |
 
-**Calibration quality:**
+![Share of customers without a new order over 180 days, predicted and observed, and reliability at 90 days.](outputs/figures/survival.png)
 
-| Metric | Description |
-|---|---|
-| ECE | Expected Calibration Error — bin-level weighted gap between predicted confidence and observed accuracy |
-| Reliability Diagram | Visual check: predicted probability vs observed frequency, quantile bins |
+## Limits
 
----
-
-## SHAP Interpretability
-
-SHAP values for the best model (CatBoost) are computed using `TreeExplainer` on a 500-sample test subset. `TreeExplainer` gives exact Shapley values by exploiting the tree structure — no approximation.
-
-### Global Feature Importance
-
-Top features by mean |SHAP|:
-
-1. **Tenure** — dominant feature. New customers (Tenure < 6) have SHAP values of +3 to +4.5 (pushed strongly toward churn). Long-tenure customers cluster around −2.
-2. **Complain** — discrete signal with a consistently large positive SHAP effect when present.
-3. **NumberOfAddress** — more saved addresses correlates with higher churn, possibly indicating platform comparison-shopping behaviour.
-4. **DaySinceLastOrder** — longer gaps increase predicted churn probability.
-5. **CashbackAmount** — non-linear: both extremes increase churn risk.
-6. **SatisfactionScore** — weaker than Tenure or Complain; dissatisfied customers who haven't complained yet.
-
-Feature importance rankings are broadly consistent across all four models (visible in the per-model SHAP bar plots).
-
-![SHAP beeswarm — CatBoost](outputs/figures/shap_beeswarm_catboost.png)
-
-### Tenure Dependence Plot
-
-The SHAP dependence plot for Tenure confirms a sharp threshold near 6 months — SHAP drops from ~+4 (new customers) to ~−2 (established customers) over a narrow window. The interaction colour (SatisfactionScore) shows minimal interaction, indicating the tenure effect is largely orthogonal to satisfaction level.
-
-### Individual Predictions (Waterfall)
-
-Waterfall plots decompose individual predictions into per-feature contributions starting from the 16.8% base rate. These are directly usable for explaining risk scores to business stakeholders or for audit purposes.
+- The Kaggle data is a single snapshot without dates. Its origin and the definition of churn are not documented, and the shifted copy raises doubts about the rest. A model trained on it is a demonstration.
+- Tenure and churn share a clock: a customer who left early cannot have a long tenure.
+- Value, cost and success rate are assumptions.
+- Profit assumes the same success rate for everyone. The uplift example shows that this is unlikely.
+- Uplift and survival use other shops. The method transfers, the numbers do not.
+- `pyconformal` is a young package and may still change, so its version is pinned.
 
 ---
 
-## Business Recommendations
+## How to run
 
-1. **Protect new customers** — Customers in their first 6 months are at 6× the average churn risk. Onboarding programmes, early check-ins, and first-purchase incentives have the highest expected retention value per pound spent.
-
-2. **Intercept complaints immediately** — `Complain = 1` is a near-deterministic short-term churn signal. A same-day escalation pathway for complaint-flagged accounts (compensation offer, account manager contact) can directly intercept this pathway before churn occurs.
-
-3. **Trigger re-engagement on inactivity** — Rising `DaySinceLastOrder` among short-tenure customers is an early warning. A rule-based trigger (e.g. no order in 14 days for Tenure < 12 months) could surface at-risk customers for targeted re-engagement before they disengage fully.
-
-4. **Audit the cashback structure** — The inverted-U SHAP relationship for `CashbackAmount` suggests the current policy is attracting a discount-seeking segment with low intrinsic loyalty at the high end, while under-incentivising another segment at the low end. A two-tier cashback design targeting moderate amounts for low-tenure customers may improve retention economics.
-
-5. **Deploy calibrated probability scores** — CatBoost's calibrated probabilities are reliable (ECE = 0.017). They can be used as churn risk scores to rank customers for intervention, enabling efficient allocation of a finite retention budget rather than blanket outreach.
-
----
-
-## Design Decisions
-
-**Beta calibration over isotonic regression** — Beta calibration [[1]](#references) fits logistic regression on `[log(p), log(1−p)]`, giving two free parameters that can independently correct the lower and upper tails. Isotonic regression is non-parametric and can overfit on small calibration sets; beta calibration's parameterisation provides more robust generalisation.
-
-**3-way split over cross-validated calibration** — `CalibratedClassifierCV` with k-fold CV on the training set uses the same data for both tuning and calibration signal, making the final test evaluation slightly optimistic. The 3-way split makes each stage's data budget explicit and fully separates all three concerns.
-
-**PR-AUC as tuning metric** — ROC-AUC is inflated under class imbalance because the large true-negative region dominates the curve. `average_precision_score` (PR-AUC) focuses exclusively on the positive class and correctly penalises a model that misses churners.
-
-**CityTier as ordinal numeric** — CityTier takes values 1, 2, 3 with a natural ordering (metro → smaller city). One-hot encoding would destroy that ordinal relationship and add two spurious binary features. Treating it as numeric is the correct representation.
-
-**Uniform `sklearn.Pipeline` for all models** — CatBoost's native categorical handling could marginally improve its performance. The pipeline consistency was preferred: all four models use identical preprocessing, making CV scores, tuning, and serialisation directly comparable.
-
-**Dynamic `scale_pos_weight` for XGBoost** — Hardcoding `scale_pos_weight=4` is incorrect because the actual ratio in the training split is ~4.95. The value is now computed from `y_train` at fit time.
-
----
-
-## How to Run
-
-**Prerequisites:** Python 3.12+, `uv`, Kaggle API credentials (`~/.kaggle/kaggle.json`)
+Python 3.12 or newer and a Kaggle API token.
 
 ```bash
-git clone <repo>
-cd ml_analysis_churn
-uv pip install -e .
+pip install -e ".[dev]"
+pytest
+python -m churn.run_validation       # out-of-fold predictions, about 10 minutes
+jupyter lab                          # notebooks 01 to 06
 ```
 
-Run notebooks in order (each depends on the previous):
+The out-of-fold predictions are part of the repository, so the notebooks also run without the validation step. TabPFN is optional: `pip install -e ".[tabpfn]"` and `python -m churn.run_validation "TabPFN v2"`.
 
-```bash
-jupyter nbconvert --to notebook --execute --inplace notebooks/01_eda.ipynb
-jupyter nbconvert --to notebook --execute --inplace notebooks/02_preprocessing.ipynb
-jupyter nbconvert --to notebook --execute --inplace notebooks/03_modeling.ipynb  # ~15 min
-jupyter nbconvert --to notebook --execute --inplace notebooks/04_evaluation_shap.ipynb
-```
-
-All figures are saved automatically to `outputs/figures/`. Key outputs:
-
-| File | Contents |
+| Notebook | Content |
 |---|---|
-| `reliability_diagram.png` | Calibration curves, all models |
-| `calibration_pre_post_*.png` | Before/after calibration per model |
-| `roc_pr_curves.png` | ROC and PR curves |
-| `threshold_curve_catboost.png` | Precision/Recall/F1 vs threshold |
-| `shap_beeswarm_catboost.png` | Global SHAP importance with direction |
-| `shap_dependence_Tenure_catboost.png` | Tenure threshold effect |
-| `shap_waterfall_catboost_idx*.png` | Individual prediction explanations |
-
----
+| `01_eda` | Hidden copies, missing values, first look |
+| `02_validation` | Effect of the leak, six models, calibration |
+| `03_decision` | Threshold, profit, Venn-Abers, sensitivity |
+| `04_explanation` | SHAP values |
+| `05_uplift` | Randomised e-mail test, uplift against risk |
+| `06_survival` | Time to the next order |
 
 ## References
 
-[1] Kull, M., Silva Filho, T. M., & Flach, P. (2017). Beta calibration: a well-founded and easily implemented improvement on logistic calibration for binary classifiers. *Proceedings of the 20th International Conference on Artificial Intelligence and Statistics (AISTATS)*, PMLR 54:1826–1835. Available at: http://proceedings.mlr.press/v54/kull17a.html
-
----
+- Grinsztajn, Oyallon, Varoquaux (2022). Why do tree-based models still outperform deep learning on tabular data? *NeurIPS*.
+- Hollmann et al. (2025). Accurate predictions on small data with a tabular foundation model. *Nature* 637.
+- Nadeau, Bengio (2003). Inference for the generalization error. *Machine Learning* 52.
+- Vovk, Petej (2014). Venn-Abers predictors. *UAI*.
+- Kennedy (2023). Towards optimal doubly robust estimation of heterogeneous causal effects. *Electronic Journal of Statistics* 17.
+- Yadlowsky et al. (2025). Evaluating treatment prioritization rules via rank-weighted average treatment effects. *JASA* 120.
 
 ## License
 
